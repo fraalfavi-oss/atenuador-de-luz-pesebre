@@ -1,4 +1,4 @@
-# Atenuador de luz pesebre — v2 local
+# Atenuador de luz pesebre — v2.1 local sin contraseña
 
 ESP32-S3 + Shelly Dimmer 2 (Gen1). Firmware PlatformIO en src/. El sketch AtenuadorPesebre/ se conserva como version anterior; no se usa en PlatformIO.
 
@@ -6,25 +6,25 @@ ESP32-S3 + Shelly Dimmer 2 (Gen1). Firmware PlatformIO en src/. El sketch Atenua
 
 Instala la extension PlatformIO y abre su terminal (PIO Home / Core CLI). En la raiz del proyecto:
 ```powershell
-pio device list
-pio run
-pio run -t upload --upload-port COM5
-pio device monitor -p COM5 -b 115200
+py -m platformio device list
+py -m platformio run
+py -m platformio run -t upload --upload-port COM7
+py -m platformio device monitor -p COM7 -b 115200
 ```
-Sustituye COM5 por el puerto real. Si pio no esta en PATH, usa la terminal PlatformIO o & "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" seguido de los argumentos. Usa el puerto USB nativo para el monitor CDC; el programa vuelve a imprimir los datos del AP cada 15 s. Si no entra en modo carga, mantén BOOT, pulsa RESET, suelta BOOT y vuelve a detectar el puerto. La configuracion usa ESP32-S3 de 16 MB; no requiere PSRAM.
+Sustituye COM7 por el puerto real. Si pio no esta en PATH, usa la terminal PlatformIO o & "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" seguido de los argumentos. Usa el puerto USB nativo para el monitor CDC; el programa vuelve a imprimir los datos del AP cada 15 s. Si no entra en modo carga, mantén BOOT, pulsa RESET, suelta BOOT y vuelve a detectar el puerto. La configuracion usa ESP32-S3 de 16 MB; no requiere PSRAM.
 
 ## Emparejamiento y control
 
 1. Alimenta el Shelly instalado correctamente y habilita su propio AP Wi-Fi. Desactiva Auto OFF, Auto ON, Night mode y horarios que interfieran. Verifica que las lamparas son regulables.
-2. En el monitor serie veras la red Pesebre-XXXX y su clave generada para tu ESP32. Conecta el movil o PC a esa red; acepta mantener la conexion aunque no tenga Internet.
-3. Abre http://192.168.4.1. Pulsa Buscar redes Shelly y selecciona su SSID, o escribelo exactamente. Si el AP tiene clave, introducela; si el Shelly tiene autenticacion HTTP, añade esos datos. Pulsa Emparejar y guardar.
+2. En el monitor serie veras la red Pesebre-XXXX (red abierta, sin contraseña). Conecta el movil o PC a esa red; acepta mantener la conexion aunque no tenga Internet.
+3. Abre http://192.168.4.1. Pulsa Buscar redes Shelly y selecciona su SSID, o escribelo exactamente. El Shelly debe tener AP abierto y autenticacion HTTP desactivada. Pulsa Emparejar y guardar.
 4. Si el telefono pierde momentaneamente el AP mientras cambia el canal de radio, vuelve a conectar a Pesebre-XXXX. El ESP32 conserva la configuracion. Espera al estado Shelly conectado (respuesta HTTP valida, no solo Wi-Fi).
 5. Prueba el deslizador y los botones Encender/Apagar. El control manual desactiva el ciclo. Ajusta el minimo si hay parpadeos o apagado a intensidad baja.
 6. Inicia el ciclo: maximo 100%, minimo 1%, bajada 60 s, subida 40 s. El ciclo y los parametros quedan guardados en NVS y se reanudan tras reinicio o recuperacion de la conexion. Detener ciclo permite terminar la transicion actual; Apagar solicita apagar y desactiva el ciclo.
 
 ## Arquitectura
 
-ESP32 funciona como AP local (192.168.4.1) y cliente del AP Shelly (192.168.33.1). No requiere router ni Internet ni conexion de GPIO entre dispositivos. No conectes terminales de red de 230 V al ESP32. La pagina se sirve desde flash y el ciclo se ejecuta en firmware aunque cierres el navegador. Usa una red local de confianza; las claves se guardan en la memoria del equipo, no en GitHub.
+ESP32 funciona como AP local (192.168.4.1) y cliente del AP Shelly (192.168.33.1). No requiere router ni Internet ni conexion de GPIO entre dispositivos. No conectes terminales de red de 230 V al ESP32. La pagina se sirve desde flash y el ciclo se ejecuta en firmware aunque cierres el navegador. Ambas redes quedan abiertas, sin autenticacion. Cualquier persona al alcance Wi-Fi puede controlar la luz: usar solo donde sea aceptable ese riesgo. Las claves antiguas se eliminan de NVS al arrancar.
 
 La API Gen1 admite transiciones de hasta 5000 ms: https://shelly-api-docs.shelly.cloud/gen1/#shelly-dimmer-1-2-light-0. Se encadenan tramos de hasta 5 s; los tiempos son nominales y dependen de la latencia y del dimmer. Al recuperar conexion, el ciclo activo comienza de nuevo desde el maximo. Si falla la red, no se puede garantizar el apagado: el Shelly puede mantener su ultimo nivel. Manualmente puedes usar su control propio.
 
