@@ -16,6 +16,16 @@ bool pendingOn=true, connectInProgress=false;
 int brightness=100, pendingBrightness=100, lo=1, hi=100, downSec=60, upSec=40;
 uint32_t due=0, nextProbe=0, nextConnect=0, connectStarted=0;
 int phase=-1, step=0;
+int probeFailures=0;
+bool localMode=false;
+uint32_t rebootAt=0;
+uint32_t phaseSteps(){
+  uint32_t total=(uint32_t)(phase==0?downSec:upSec)*1000;
+  uint32_t count=(uint32_t)(hi-lo);
+  if(count>total/100)count=total/100;
+  uint32_t minCount=(total+4999)/5000;
+  return max(count,minCount);
+}
 bool reached(uint32_t t){return (int32_t)(millis()-t)>=0;}
 void resetCycle(){phase=-1;step=0;due=millis();}
 void setAuto(bool v){autoMode=v;prefs.putBool("auto",v);resetCycle();}
@@ -27,9 +37,9 @@ bool numberArg(const char* key,int minVal,int maxVal,int &out){
   long v=s.toInt();if(v<minVal||v>maxVal)return false;out=(int)v;return true;
 }
 bool requestShelly(const String &query){
-  if(WiFi.status()!=WL_CONNECTED)return false;
+  if(!localMode && WiFi.status()!=WL_CONNECTED)return false;
   WiFiClient client;HTTPClient http;
-  String url=String("http://192.168.33.1/light/0")+query;
+  String url=String(localMode?"http://192.168.4.200/light/0":"http://192.168.33.1/light/0")+query;
   if(!http.begin(client,url))return false;
   http.setConnectTimeout(700);http.setTimeout(800);
   int code=http.GET();bool ok=false;
@@ -43,16 +53,26 @@ bool requestShelly(const String &query){
   if(!ok)Serial.printf("Shelly sin respuesta valida: HTTP %d\n",code);
   return ok;
 }
-void failed(){online=false;resetCycle();nextProbe=millis()+2000;}
+void failed(){online=false;nextProbe=millis()+300;}
+void resumeCycle(){
+  if(!autoMode)return;
+  if(phase<0 || !lightOn || brightness<lo || brightness>hi){resetCycle();return;}
+  uint32_t count=phaseSteps();
+  int offset=phase==0?hi-brightness:brightness-lo;
+  step=(offset*count+(hi-lo)/2)/(hi-lo);
+  if(step>=(int)count){step=0;phase=1-phase;}
+  due=millis();
+}
 bool command(int target,uint32_t ms,bool on){
-  String q=String("?turn=")+(on?"on":"off")+"&brightness="+target+"&transition="+ms;
+  String q=String("?brightness=")+target+"&transition="+ms;
+  if(!on)q+="&turn=off";else if(!lightOn)q+="&turn=on";
   bool ok=requestShelly(q);
   if(ok){nextProbe=millis()+2000;Serial.printf("Objetivo %d%%, %lu ms, HTTP OK\n",target,(unsigned long)ms);}
   else failed();
   return ok;
 }
 void status(){
-  DynamicJsonDocument d(2048);d["ssid"]=ssid;d["wifi"]=WiFi.status()==WL_CONNECTED;d["online"]=online;
+  DynamicJsonDocument d(2048);d["ssid"]=ssid;d["wifi"]=localMode?WiFi.softAPgetStationNum()>0:WiFi.status()==WL_CONNECTED;d["localMode"]=localMode;d["apName"]=apName;d["online"]=online;
   d["auto"]=autoMode;d["on"]=lightOn;d["brightness"]=brightness;d["min"]=lo;d["max"]=hi;
   d["down"]=downSec;d["up"]=upSec;d["scanning"]=scanning;
   JsonArray a=d.createNestedArray("networks");for(int i=0;i<networkCount;i++)a.add(networks[i]);
@@ -61,6 +81,7 @@ void status(){
 void pair(){
   String s=server.arg("ssid");
   if(!s.length()||s.length()>32){respond(400,"Nombre Wi-Fi no valido.");return;}
+  if(localMode){respond(409,"Vuelve primero al modo original.");return;}
   if(scanning){respond(409,"Espera a que termine la busqueda.");return;}
   ssid=s; prefs.putString("ssid",ssid);
   setAuto(false);pending=false;online=false;connectInProgress=false;
@@ -68,6 +89,7 @@ void pair(){
   WiFi.disconnect(false,false);nextConnect=millis()+500;
 }
 void scan(){
+  if(localMode){respond(409,"Modo red Pesebre activo; no se escanea.");return;}
   if(scanning){respond(200,"Busqueda en curso.");return;}
   // Keep the active connection and cycle undisturbed.
   if(WiFi.status()==WL_CONNECTED){networkCount=1;networks[0]=WiFi.SSID();respond(200,"Shelly conectado. Para cambiar, escribe otro SSID.");return;}
@@ -96,13 +118,17 @@ void setup(){
   prefs.remove("pass"); prefs.remove("user"); prefs.remove("httpPass"); prefs.remove("apPass");
   lo=prefs.getInt("lo",1);hi=prefs.getInt("hi",100);downSec=prefs.getInt("down",60);upSec=prefs.getInt("up",40);
   if(lo<1||hi>100||lo>=hi||downSec<1||downSec>3600||upSec<1||upSec>3600){lo=1;hi=100;downSec=60;upSec=40;}
-  autoMode=prefs.getBool("auto",false);
+  autoMode=prefs.getBool("auto",false);localMode=prefs.getBool("localMode",false);
   char name[24];snprintf(name,sizeof(name),"Pesebre-%04X",(unsigned)(ESP.getEfuseMac()&0xffff));apName=name;
-  WiFi.persistent(false);WiFi.mode(WIFI_AP_STA);WiFi.setAutoReconnect(false);WiFi.setSleep(false);
+  WiFi.persistent(false);WiFi.mode(localMode?WIFI_AP:WIFI_AP_STA);WiFi.setAutoReconnect(false);WiFi.setSleep(false);
   WiFi.softAPConfig(IPAddress(192,168,4,1),IPAddress(192,168,4,1),IPAddress(255,255,255,0));
   bool apOk=WiFi.softAP(apName.c_str());
   Serial.printf("\nAP %s | Wi-Fi: %s | red abierta | http://192.168.4.1\n",apOk?"OK":"ERROR",apName.c_str());
   server.on("/",HTTP_GET,[]{server.send_P(200,"text/html; charset=utf-8",PAGE);});
+  server.on("/network",HTTP_POST,[]{
+    String m=server.arg("mode");if(m!="local"&&m!="original"){respond(400,"Modo invalido");return;}
+    pending=false;setAuto(false);prefs.putBool("localMode",m=="local");respond(200,"Modo guardado. ESP32 reiniciando; vuelve a su Wi-Fi.");rebootAt=millis()+1200;
+  });
   server.on("/status",HTTP_GET,status);server.on("/pair",HTTP_POST,pair);server.on("/scan",HTTP_POST,scan);
   server.on("/manual",HTTP_POST,manual);server.on("/cycle",HTTP_POST,cycle);
   server.on("/stop",HTTP_POST,[]{pending=false;setAuto(false);respond(200,"Ciclo detenido. La transicion actual puede terminar.");});
@@ -110,6 +136,7 @@ void setup(){
 }
 void loop(){
   server.handleClient();
+  if(rebootAt){if(reached(rebootAt))ESP.restart();delay(5);return;}
   static uint32_t lastPrint=0;
   if(millis()-lastPrint>=15000){lastPrint=millis();Serial.printf("Wi-Fi local: %s | red abierta | http://192.168.4.1\n",apName.c_str());}
   if(scanning){
@@ -121,8 +148,8 @@ void loop(){
     }
     delay(5);return;
   }
-  if(WiFi.status()!=WL_CONNECTED){
-    if(online){online=false;resetCycle();}
+  if(!localMode && WiFi.status()!=WL_CONNECTED){
+    if(online){online=false;Serial.println("Wi-Fi Shelly perdido; ciclo pausado");}
     pending=false;
     if(ssid.length()){
       if(connectInProgress&&millis()-connectStarted>=15000){WiFi.disconnect(false,false);connectInProgress=false;nextConnect=millis()+5000;}
@@ -132,7 +159,11 @@ void loop(){
   }
   if(connectInProgress){connectInProgress=false;nextProbe=millis();}
   if(!online){
-    if(reached(nextProbe)){online=requestShelly("");nextProbe=millis()+2000;if(online){Serial.println("Shelly conectado");resetCycle();}}
+    if(reached(nextProbe)){
+      online=requestShelly("");nextProbe=millis()+500;
+      if(online){probeFailures=0;Serial.println("Shelly conectado; recuperando ciclo");resumeCycle();}
+      else if(++probeFailures>=3){probeFailures=0;if(!localMode){WiFi.disconnect(false,false);connectInProgress=false;nextConnect=millis()+1000;}}
+    }
     delay(5);return;
   }
   if(pending){pending=false;command(pendingBrightness,300,pendingOn);return;}
@@ -140,7 +171,7 @@ void loop(){
     uint32_t started=millis();
     if(phase<0){if(command(hi,1000,true)){phase=0;step=0;due=started+1000;}return;}
     uint32_t total=(uint32_t)(phase==0?downSec:upSec)*1000;
-    uint32_t count=(total+4999)/5000;
+    uint32_t count=phaseSteps();
     uint32_t prev=total*step/count, next=total*(step+1)/count;
     int amount=((hi-lo)*(step+1)+count/2)/count;
     int target=phase==0?hi-amount:lo+amount;
