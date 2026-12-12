@@ -4,12 +4,11 @@
 #include <HTTPClient.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
-#include <esp_system.h>
 #include "page.h"
 
 WebServer server(80);
 Preferences prefs;
-String ssid, password, user, httpPass, apName, apPass;
+String ssid, apName;
 String networks[20];
 int networkCount=0;
 bool scanning=false, online=false, autoMode=false, lightOn=false, pending=false;
@@ -33,7 +32,6 @@ bool requestShelly(const String &query){
   String url=String("http://192.168.33.1/light/0")+query;
   if(!http.begin(client,url))return false;
   http.setConnectTimeout(700);http.setTimeout(800);
-  if(user.length())http.setAuthorization(user.c_str(),httpPass.c_str());
   int code=http.GET();bool ok=false;
   if(code==200){
     StaticJsonDocument<768> doc;
@@ -61,11 +59,10 @@ void status(){
   String body;serializeJson(d,body);server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",body);
 }
 void pair(){
-  String s=server.arg("ssid");String p=server.arg("pass");
-  if(!s.length()||s.length()>32||p.length()>63||(p.length()&&p.length()<8)||server.arg("user").length()>64||server.arg("httpPass").length()>64){respond(400,"Datos Wi-Fi no validos.");return;}
+  String s=server.arg("ssid");
+  if(!s.length()||s.length()>32){respond(400,"Nombre Wi-Fi no valido.");return;}
   if(scanning){respond(409,"Espera a que termine la busqueda.");return;}
-  ssid=s;password=p;user=server.arg("user");httpPass=server.arg("httpPass");
-  prefs.putString("ssid",ssid);prefs.putString("pass",password);prefs.putString("user",user);prefs.putString("httpPass",httpPass);
+  ssid=s; prefs.putString("ssid",ssid);
   setAuto(false);pending=false;online=false;connectInProgress=false;
   respond(200,"Emparejamiento guardado. Conectando al Shelly...");
   WiFi.disconnect(false,false);nextConnect=millis()+500;
@@ -95,17 +92,16 @@ void cycle(){
 }
 void setup(){
   Serial.begin(115200);prefs.begin("pesebre",false);
-  ssid=prefs.getString("ssid","");password=prefs.getString("pass","");user=prefs.getString("user","");httpPass=prefs.getString("httpPass","");
+  ssid=prefs.getString("ssid","");
+  prefs.remove("pass"); prefs.remove("user"); prefs.remove("httpPass"); prefs.remove("apPass");
   lo=prefs.getInt("lo",1);hi=prefs.getInt("hi",100);downSec=prefs.getInt("down",60);upSec=prefs.getInt("up",40);
   if(lo<1||hi>100||lo>=hi||downSec<1||downSec>3600||upSec<1||upSec>3600){lo=1;hi=100;downSec=60;upSec=40;}
   autoMode=prefs.getBool("auto",false);
   char name[24];snprintf(name,sizeof(name),"Pesebre-%04X",(unsigned)(ESP.getEfuseMac()&0xffff));apName=name;
-  apPass=prefs.getString("apPass","");
-  if(apPass.length()<8){apPass=String(10000000UL+esp_random()%90000000UL);prefs.putString("apPass",apPass);}
   WiFi.persistent(false);WiFi.mode(WIFI_AP_STA);WiFi.setAutoReconnect(false);WiFi.setSleep(false);
   WiFi.softAPConfig(IPAddress(192,168,4,1),IPAddress(192,168,4,1),IPAddress(255,255,255,0));
-  bool apOk=WiFi.softAP(apName.c_str(),apPass.c_str());
-  Serial.printf("\nAP %s | Wi-Fi: %s | clave: %s | http://192.168.4.1\n",apOk?"OK":"ERROR",apName.c_str(),apPass.c_str());
+  bool apOk=WiFi.softAP(apName.c_str());
+  Serial.printf("\nAP %s | Wi-Fi: %s | red abierta | http://192.168.4.1\n",apOk?"OK":"ERROR",apName.c_str());
   server.on("/",HTTP_GET,[]{server.send_P(200,"text/html; charset=utf-8",PAGE);});
   server.on("/status",HTTP_GET,status);server.on("/pair",HTTP_POST,pair);server.on("/scan",HTTP_POST,scan);
   server.on("/manual",HTTP_POST,manual);server.on("/cycle",HTTP_POST,cycle);
@@ -115,12 +111,12 @@ void setup(){
 void loop(){
   server.handleClient();
   static uint32_t lastPrint=0;
-  if(millis()-lastPrint>=15000){lastPrint=millis();Serial.printf("Wi-Fi local: %s | clave: %s | http://192.168.4.1\n",apName.c_str(),apPass.c_str());}
+  if(millis()-lastPrint>=15000){lastPrint=millis();Serial.printf("Wi-Fi local: %s | red abierta | http://192.168.4.1\n",apName.c_str());}
   if(scanning){
     int n=WiFi.scanComplete();
     if(n!=WIFI_SCAN_RUNNING){
       networkCount=0;
-      for(int i=0;i<n&&networkCount<20;i++){String s=WiFi.SSID(i),l=s;l.toLowerCase();if(l.startsWith("shellydimmer")){bool duplicate=false;for(int j=0;j<networkCount;j++)if(networks[j]==s)duplicate=true;if(!duplicate)networks[networkCount++]=s;}}
+      for(int i=0;i<n&&networkCount<20;i++){String s=WiFi.SSID(i),l=s;l.toLowerCase();if(l.startsWith("shellydimmer") && WiFi.encryptionType(i)==WIFI_AUTH_OPEN){bool duplicate=false;for(int j=0;j<networkCount;j++)if(networks[j]==s)duplicate=true;if(!duplicate)networks[networkCount++]=s;}}
       WiFi.scanDelete();scanning=false;nextConnect=millis()+3000;
     }
     delay(5);return;
@@ -130,7 +126,7 @@ void loop(){
     pending=false;
     if(ssid.length()){
       if(connectInProgress&&millis()-connectStarted>=15000){WiFi.disconnect(false,false);connectInProgress=false;nextConnect=millis()+5000;}
-      if(!connectInProgress&&reached(nextConnect)){WiFi.begin(ssid.c_str(),password.c_str());connectInProgress=true;connectStarted=millis();}
+      if(!connectInProgress&&reached(nextConnect)){WiFi.begin(ssid.c_str());connectInProgress=true;connectStarted=millis();}
     }
     delay(5);return;
   }
