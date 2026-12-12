@@ -4,3 +4,5 @@
 build/
 .vscode/
 .pio/
+
+/src/wifi_local.h

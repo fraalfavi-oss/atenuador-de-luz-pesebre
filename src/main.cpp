@@ -8,6 +8,12 @@
 #include <esp_netif_sta_list.h>
 #include <esp_system.h>
 #include "page.h"
+#if __has_include("wifi_local.h")
+#include "wifi_local.h"
+#else
+#error "Crea src/wifi_local.h con #define PESEBRE_WIFI_PASSWORD y tu clave WPA2 antes de compilar."
+#endif
+static_assert(sizeof(PESEBRE_WIFI_PASSWORD)>=9 && sizeof(PESEBRE_WIFI_PASSWORD)<=64, "Clave WPA2: 8 a 63 caracteres");
 
 WebServer server(80);
 Preferences prefs;
@@ -144,20 +150,13 @@ void setup(){
   if(lo<1||hi>100||lo>=hi||downSec<1||downSec>3600||upSec<1||upSec>3600){lo=1;hi=100;downSec=60;upSec=40;}
   autoMode=prefs.getBool("auto",false);
   WiFi.persistent(false);WiFi.mode(WIFI_AP);WiFi.setSleep(false);
-  apPassword=prefs.getString("secureAP","");
-  if(apPassword.length()!=16){
-    char generated[17];
-    snprintf(generated,sizeof(generated),"%08lX%08lX",(unsigned long)esp_random(),(unsigned long)esp_random());
-    apPassword=generated;
-    if(prefs.putString("secureAP",apPassword)!=apPassword.length()){
-      Serial.println("ERROR guardando clave; no se inicia una red inestable.");return;
-    }
-  }
+  apPassword=PESEBRE_WIFI_PASSWORD;
+  prefs.remove("secureAP");
   if(!WiFi.softAPConfig(IPAddress(192,168,4,1),IPAddress(192,168,4,1),IPAddress(255,255,255,0)) ||
      !WiFi.softAP(apName.c_str(),apPassword.c_str(),6,0,4)){
     Serial.println("ERROR iniciando AP protegido");return;
   }
-  Serial.printf("\nWi-Fi: %s | Clave: %s | http://192.168.4.1\n",apName.c_str(),apPassword.c_str());
+  Serial.printf("\nWi-Fi: %s | WPA2 | http://192.168.4.1\n",apName.c_str());
   server.on("/",HTTP_GET,[]{server.send_P(200,"text/html; charset=utf-8",PAGE);});
   server.on("/nativeTimers",HTTP_POST,nativeTimers);
   server.on("/status",HTTP_GET,status);
@@ -167,10 +166,10 @@ void setup(){
 }
 void loop(){
   server.handleClient();
-  if(apPassword.length()!=16){delay(100);return;}
+  if(apPassword.length()<8 || apPassword.length()>63){delay(100);return;}
   static uint32_t lastPrint=0;
   if(millis()-lastPrint>=15000){
-    lastPrint=millis();Serial.printf("Wi-Fi: %s | Clave: %s | http://192.168.4.1\n",apName.c_str(),apPassword.c_str());
+    lastPrint=millis();Serial.printf("Wi-Fi: %s | WPA2 | http://192.168.4.1\n",apName.c_str());
   }
   if(!online){
     if(reached(nextProbe)){
