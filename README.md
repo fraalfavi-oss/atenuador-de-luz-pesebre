@@ -1,4 +1,4 @@
-# Atenuador de luz pesebre — v2.1 local sin contraseña
+# Atenuador de luz pesebre — v2.2 local sin contraseña
 
 ESP32-S3 + Shelly Dimmer 2 (Gen1). Firmware PlatformIO en src/. El sketch AtenuadorPesebre/ se conserva como version anterior; no se usa en PlatformIO.
 
@@ -26,10 +26,20 @@ Sustituye COM7 por el puerto real. Si pio no esta en PATH, usa la terminal Platf
 
 ESP32 funciona como AP local (192.168.4.1) y cliente del AP Shelly (192.168.33.1). No requiere router ni Internet ni conexion de GPIO entre dispositivos. No conectes terminales de red de 230 V al ESP32. La pagina se sirve desde flash y el ciclo se ejecuta en firmware aunque cierres el navegador. Ambas redes quedan abiertas, sin autenticacion. Cualquier persona al alcance Wi-Fi puede controlar la luz: usar solo donde sea aceptable ese riesgo. Las claves antiguas se eliminan de NVS al arrancar.
 
-La API Gen1 admite transiciones de hasta 5000 ms: https://shelly-api-docs.shelly.cloud/gen1/#shelly-dimmer-1-2-light-0. Se encadenan tramos de hasta 5 s; los tiempos son nominales y dependen de la latencia y del dimmer. Al recuperar conexion, el ciclo activo comienza de nuevo desde el maximo. Si falla la red, no se puede garantizar el apagado: el Shelly puede mantener su ultimo nivel. Manualmente puedes usar su control propio.
+La API Gen1 admite transiciones de hasta 5000 ms: https://shelly-api-docs.shelly.cloud/gen1/#shelly-dimmer-1-2-light-0. El ciclo por defecto usa 99 pasos de 1 punto porcentual por rampa (606 ms en bajada y 404 ms en subida, aproximadamente). Para duraciones muy cortas se agrupan pasos y para duraciones largas se respetan los 5 s maximos de transicion. Los tiempos son nominales y dependen de la latencia y del dimmer. Al recuperar conexion, se retoma la direccion desde el nivel informado por el Shelly, si es valido y sigue encendido. Tras reinicio completo se empieza desde el maximo. Si falla la red, no se puede garantizar el apagado: el Shelly puede mantener su ultimo nivel. Manualmente puedes usar su control propio.
 
 No es posible garantizar Wi-Fi sin ninguna interrupcion. AP y STA comparten radio y canal; el AP del ESP32 puede desconectar temporalmente clientes durante un cambio de canal o escaneo. Los reintentos son automaticos. No escanea redes mientras existe conexion activa.
 
 ## Estado
 
 Archivos publicados. Pendiente de compilacion en PlatformIO y pruebas fisicas: emparejamiento, 1%, ciclo 100 s, reconexion y reinicio.
+
+## Modo de red estable opcional
+
+El modo original sigue siendo el predeterminado. Para evitar cambios de canal y escaneos del ESP32, se puede invertir la topologia: ESP32 solo AP, Shelly cliente. No cambia el firmware del Shelly.
+
+1. Anota el SSID exacto Pesebre-XXXX. Desde la interfaz original del Shelly, Internet & Security > Wi-Fi Mode Client, configura esa red abierta, con IP estatica 192.168.4.200, mascara 255.255.255.0 y gateway 192.168.4.1; desactiva cloud y roaming. No cambies cableado. Al activar STA, Gen1 puede desactivar su propio AP: comprueba primero que puedes acceder a http://192.168.4.200 conectado a Pesebre-XXXX. Si no, consulta la recuperacion oficial del dispositivo; no hagas un reset a ciegas.
+2. En la web del ESP32 abre Modo de red estable y activa modo red Pesebre. El ESP32 reinicia en modo AP y se comunica con 192.168.4.200. Reconecta el movil y comprueba estado Shelly conectado. Inicia de nuevo el ciclo.
+3. Para volver al modo original, es necesario volver a habilitar el AP del Shelly y elegir modo original en la interfaz del ESP32. No se garantiza continuidad ante caidas de alimentacion o interferencias.
+
+Version 2.2 publicada, sin compilacion ni validacion fisica todavia.
