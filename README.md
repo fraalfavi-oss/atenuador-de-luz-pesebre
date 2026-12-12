@@ -1,4 +1,4 @@
-# Atenuador de luz pesebre — v2.2 local sin contraseña
+# Atenuador de luz pesebre — v2.3 local sin contraseña
 
 ESP32-S3 + Shelly Dimmer 2 (Gen1). Firmware PlatformIO en src/. El sketch AtenuadorPesebre/ se conserva como version anterior; no se usa en PlatformIO.
 
@@ -43,3 +43,7 @@ El modo original sigue siendo el predeterminado. Para evitar cambios de canal y 
 3. Para volver al modo original, es necesario volver a habilitar el AP del Shelly y elegir modo original en la interfaz del ESP32. No se garantiza continuidad ante caidas de alimentacion o interferencias.
 
 Version 2.2 publicada, sin compilacion ni validacion fisica todavia.
+
+## V2.3 — Suavidad y diagnostico
+
+Las rampas usan una mezcla 50% lineal y 50% smoothstep, calculando el tiempo de cada incremento entero. La velocidad cambia suavemente cerca de ambos extremos; se mantiene la duracion nominal configurada. Se aplica un solape de hasta 40 ms en transiciones interiores, sin exceder 5000 ms, y se evita en los extremos. La API solo acepta porcentajes enteros; no hay garantia de suavidad optica con cualquier lampara. Los intervalos medios siguen siendo 606/404 ms pero son variables. La interfaz incluye tiempo activo del ESP32, errores HTTP y caidas STA; observar esos datos tras una interrupcion. Las desconexiones HTTP aisladas no provocan inmediatamente un reinicio de la asociacion. El boton Guardar Shelly sin temporizadores, con el ciclo detenido y confirmacion explicita, configura y verifica Auto ON/OFF a 0 y horarios desactivados directamente en la memoria del Shelly. No instala el ciclo en el Shelly. Comprobar Night Mode aparte. El modo AP unico sigue siendo opcional y debe configurarse manualmente en el Shelly. Pendiente de compilar y validar fisicamente.
