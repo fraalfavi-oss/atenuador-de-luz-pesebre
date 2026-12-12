@@ -19,7 +19,7 @@ const uint8_t targetMac[6]={0xCC,0x7B,0x5C,0x52,0x0F,0x34};
 bool haveIP=false;
 bool scanning=false, online=false, autoMode=false, lightOn=false, pending=false;
 bool pendingOn=true, connectInProgress=false;
-int brightness=100, pendingBrightness=100, lo=1, hi=100, downSec=60, upSec=40;
+int brightness=100, pendingBrightness=100, lo=1, hi=100, downSec=60, upSec=40, neutralLevel=1, neutralSec=0;
 uint32_t due=0, nextProbe=0, nextConnect=0, connectStarted=0;
 int phase=-1, step=0;
 int probeFailures=0;
@@ -35,9 +35,12 @@ uint32_t rampTime(uint32_t total,uint32_t index,uint32_t count){
   return (uint32_t)(total*((a+b)*0.5f)+0.5f);
 }
 
+// Phases: -1 initial, 0 down, 2 neutral entry, 3 neutral hold, 1 up.
+int upStart(){return neutralSec>0?neutralLevel:lo;}
+int rampSpan(){return phase==0?hi-lo:hi-upStart();}
 uint32_t phaseSteps(){
   uint32_t total=(uint32_t)(phase==0?downSec:upSec)*1000;
-  uint32_t count=(uint32_t)(hi-lo);
+  uint32_t count=(uint32_t)rampSpan();
   if(count>total/100)count=total/100;
   uint32_t minCount=(total+4999)/5000;
   return max(count,minCount);
@@ -83,11 +86,14 @@ void nativeTimers(){
 void failed(){if(online)wifiDrops++;online=false;haveIP=false;nextProbe=millis()+300;}
 void resumeCycle(){
   if(!autoMode)return;
-  if(phase<0 || !lightOn || brightness<lo || brightness>hi){resetCycle();return;}
+  if(phase==2 || phase==3){phase=2;step=0;due=millis();return;}
+  int bottom=phase==0?lo:upStart();
+  if(phase<0 || !lightOn || brightness<bottom || brightness>hi){resetCycle();return;}
   uint32_t count=phaseSteps();
-  int offset=phase==0?hi-brightness:brightness-lo;
-  step=(offset*count+(hi-lo)/2)/(hi-lo);
-  if(step>=(int)count){step=0;phase=1-phase;}
+  int span=rampSpan();
+  int offset=phase==0?hi-brightness:brightness-bottom;
+  step=span>0?(offset*count+span/2)/span:0;
+  if(step>=(int)count){step=0;phase=phase==0?(neutralSec>0?2:1):0;}
   due=millis();
 }
 bool command(int target,uint32_t ms,bool on){
@@ -121,7 +127,7 @@ void status(){
   DynamicJsonDocument d(1536);
   d["apName"]=apName;d["ip"]=haveIP?shellyIP.toString():"";d["online"]=online;
   d["auto"]=autoMode;d["on"]=lightOn;d["brightness"]=brightness;d["min"]=lo;d["max"]=hi;
-  d["down"]=downSec;d["up"]=upSec;d["errors"]=httpErrors;d["drops"]=wifiDrops;d["http"]=lastHttp;
+  d["down"]=downSec;d["up"]=upSec;d["neutralLevel"]=neutralLevel;d["neutralSec"]=neutralSec;d["phase"]=!autoMode?"Manual":!online?"Esperando":phase==0?"Bajada":phase==1?"Subida":phase==2||phase==3?"Neutro":"Inicio";d["neutralRemaining"]=phase==3&&!reached(due)?(due-millis()+999)/1000:0;d["errors"]=httpErrors;d["drops"]=wifiDrops;d["http"]=lastHttp;
   d["uptime"]=millis()/1000;d["lastOK"]=lastOK?(millis()-lastOK)/1000:0;d["clients"]=WiFi.softAPgetStationNum();
   String body;serializeJson(d,body);server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",body);
 }
@@ -133,17 +139,20 @@ void manual(){
   respond(202,"Orden manual recibida; comprueba el estado.");
 }
 void cycle(){
-  int a,b,c,d;
-  if(!numberArg("min",1,99,a)||!numberArg("max",2,100,b)||a>=b||!numberArg("down",1,3600,c)||!numberArg("up",1,3600,d)){respond(400,"Comprueba limites y duraciones.");return;}
+  int a,b,c,d,n,t;
+  if(!numberArg("min",1,99,a)||!numberArg("max",2,100,b)||a>=b||!numberArg("down",1,3600,c)||!numberArg("up",1,3600,d)||!numberArg("neutralLevel",1,100,n)||!numberArg("neutralSec",0,3600,t)||(t>0 && n>b)){respond(400,"Comprueba limites y duraciones. Neutro no puede superar el maximo.");return;}
   if(!online){respond(409,"Empareja el Shelly primero.");return;}
-  lo=a;hi=b;downSec=c;upSec=d;
-  prefs.putInt("lo",lo);prefs.putInt("hi",hi);prefs.putInt("down",downSec);prefs.putInt("up",upSec);
+  lo=a;hi=b;downSec=c;upSec=d;neutralLevel=n;neutralSec=t;
+  prefs.putInt("lo",lo);prefs.putInt("hi",hi);prefs.putInt("down",downSec);prefs.putInt("up",upSec);prefs.putInt("neutralLevel",neutralLevel);prefs.putInt("neutralSec",neutralSec);
   pending=false;setAuto(true);respond(202,"Ciclo guardado e iniciado.");
 }
 void setup(){
   Serial.begin(115200);prefs.begin("pesebre",false);
   lo=prefs.getInt("lo",1);hi=prefs.getInt("hi",100);downSec=prefs.getInt("down",60);upSec=prefs.getInt("up",40);
   if(lo<1||hi>100||lo>=hi||downSec<1||downSec>3600||upSec<1||upSec>3600){lo=1;hi=100;downSec=60;upSec=40;}
+  neutralLevel=prefs.getInt("neutralLevel",lo);neutralSec=prefs.getInt("neutralSec",0);
+  if(neutralLevel<1||neutralLevel>hi)neutralLevel=lo;
+  if(neutralSec<0||neutralSec>3600)neutralSec=0;
   autoMode=prefs.getBool("auto",false);
   WiFi.persistent(false);WiFi.mode(WIFI_AP);WiFi.setSleep(false);
   apPassword=PESEBRE_WIFI_PASSWORD;
@@ -180,17 +189,26 @@ void loop(){
   if(autoMode&&reached(due)){
     uint32_t started=millis();
     if(phase<0){if(command(hi,1000,true)){phase=0;step=0;due=started+1000;}return;}
+    if(phase==2){
+      uint32_t settle=(lightOn && brightness==neutralLevel)?0:1000;
+      if(settle==0 || command(neutralLevel,settle,true)){
+        phase=3;step=0;due=millis()+settle+(uint32_t)neutralSec*1000;
+        nextProbe=millis()+2000;
+      }
+      return;
+    }
+    if(phase==3){phase=1;step=0;due=millis();return;}
     uint32_t total=(uint32_t)(phase==0?downSec:upSec)*1000;
     uint32_t count=phaseSteps();
     uint32_t prev=rampTime(total,step,count), next=rampTime(total,step+1,count);
-    int amount=((hi-lo)*(step+1)+count/2)/count;
-    int target=phase==0?hi-amount:lo+amount;
+    int amount=(rampSpan()*(step+1)+count/2)/count;
+    int target=phase==0?hi-amount:upStart()+amount;
     uint32_t duration=next-prev;
     // Slight interpolation overlap between interior steps, not at reversal points.
     uint32_t transition=min((uint32_t)5000,duration+((step+1<(int)count)?(uint32_t)40:0));
-    if(command(target,transition,true)){due=started+duration;if(++step==(int)count){step=0;phase=1-phase;}}
+    if(command(target,transition,true)){due=started+duration;if(++step==(int)count){step=0;phase=phase==0?(neutralSec>0?2:1):0;}}
     return;
   }
-  if(!autoMode&&reached(nextProbe)){if(!requestShelly(""))failed();else nextProbe=millis()+2000;}
+  if((!autoMode||phase==3)&&reached(nextProbe)){if(!requestShelly(""))failed();else nextProbe=millis()+2000;}
   delay(5);
 }
