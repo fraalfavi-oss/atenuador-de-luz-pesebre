@@ -8,11 +8,7 @@
 #include <esp_netif_sta_list.h>
 #include <esp_system.h>
 #include "page.h"
-#if __has_include("wifi_local.h")
-#include "wifi_local.h"
-#else
-#error "Crea src/wifi_local.h con #define PESEBRE_WIFI_PASSWORD y tu clave WPA2 antes de compilar."
-#endif
+#define PESEBRE_WIFI_PASSWORD "987654321"
 static_assert(sizeof(PESEBRE_WIFI_PASSWORD)>=9 && sizeof(PESEBRE_WIFI_PASSWORD)<=64, "Clave WPA2: 8 a 63 caracteres");
 
 WebServer server(80);
