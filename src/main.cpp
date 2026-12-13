@@ -1,5 +1,4 @@
 #include <Arduino.h>
-#include <math.h>
 #include <WiFi.h>
 #include <WebServer.h>
 #include <HTTPClient.h>
@@ -20,7 +19,7 @@ const uint8_t targetMac[6]={0xCC,0x7B,0x5C,0x52,0x0F,0x34};
 bool haveIP=false;
 bool scanning=false, online=false, autoMode=false, lightOn=false, pending=false;
 bool pendingOn=true, connectInProgress=false;
-int brightness=100, pendingBrightness=100, lo=1, hi=100, downSec=60, upSec=40, neutralLevel=1, neutralSec=0, curve=20;
+int brightness=100, pendingBrightness=100, lo=1, hi=100, downSec=60, upSec=40, neutralLevel=1, neutralSec=0;
 uint32_t due=0, nextProbe=0, nextConnect=0, connectStarted=0;
 int phase=-1, step=0;
 int probeFailures=0;
@@ -29,7 +28,6 @@ int lastHttp=0;
 bool wasConnected=false;
 // Use the Shelly's own fade engine instead of issuing one command per percent.
 // Equally timed segments retain the requested nominal ramp duration.
-// Configurable power curve compensates for perceived brightness, not measured lumens.
 constexpr uint32_t MAX_NATIVE_FADE_MS=5000;
 uint32_t rampTime(uint32_t total,uint32_t index,uint32_t count){
   return (uint64_t)total*index/count;
@@ -41,15 +39,6 @@ int rampSpan(){return phase==0?hi-lo:hi-upStart();}
 uint32_t phaseSteps(){
   uint32_t total=(uint32_t)(phase==0?downSec:upSec)*1000;
   return (total+MAX_NATIVE_FADE_MS-1)/MAX_NATIVE_FADE_MS;
-}
-int rampTarget(uint32_t index,uint32_t count){
-  int bottom=phase==0?lo:upStart();
-  if(index==0)return phase==0?hi:bottom;
-  if(index>=count)return phase==0?bottom:hi;
-  float x=(float)index/count;
-  if(phase==0)x=1.0f-x;
-  int level=bottom+(int)roundf((hi-bottom)*powf(x,curve/10.0f));
-  return constrain(level,bottom,hi);
 }
 bool reached(uint32_t t){return (int32_t)(millis()-t)>=0;}
 void resetCycle(){phase=-1;step=0;due=millis();}
@@ -96,16 +85,9 @@ void resumeCycle(){
   int bottom=phase==0?lo:upStart();
   if(phase<0 || !lightOn || brightness<bottom || brightness>hi){resetCycle();return;}
   uint32_t count=phaseSteps();
-  // Find the last scheduled target reached in this direction; works for all curves.
-  step=0;
-  if(phase==0?brightness==bottom:brightness==hi){step=count;}
-  else {
-    for(uint32_t i=1;i<=count;i++){
-      int target=rampTarget(i,count);
-      if(phase==0?target<brightness:target>brightness)break;
-      step=i;
-    }
-  }
+  int span=rampSpan();
+  int offset=phase==0?hi-brightness:brightness-bottom;
+  step=span>0?(offset*count+span/2)/span:0;
   if(step>=(int)count){step=0;phase=phase==0?(neutralSec>0?2:1):0;}
   due=millis();
 }
@@ -140,7 +122,7 @@ void status(){
   DynamicJsonDocument d(1536);
   d["apName"]=apName;d["ip"]=haveIP?shellyIP.toString():"";d["online"]=online;
   d["auto"]=autoMode;d["on"]=lightOn;d["brightness"]=brightness;d["min"]=lo;d["max"]=hi;
-  d["down"]=downSec;d["up"]=upSec;d["curve"]=curve;d["neutralLevel"]=neutralLevel;d["neutralSec"]=neutralSec;d["phase"]=!autoMode?"Manual":!online?"Esperando":phase==0?"Bajada":phase==1?"Subida":phase==2||phase==3?"Neutro":"Inicio";d["neutralRemaining"]=phase==3&&!reached(due)?(due-millis()+999)/1000:0;d["errors"]=httpErrors;d["drops"]=wifiDrops;d["http"]=lastHttp;
+  d["down"]=downSec;d["up"]=upSec;d["neutralLevel"]=neutralLevel;d["neutralSec"]=neutralSec;d["phase"]=!autoMode?"Manual":!online?"Esperando":phase==0?"Bajada":phase==1?"Subida":phase==2||phase==3?"Neutro":"Inicio";d["neutralRemaining"]=phase==3&&!reached(due)?(due-millis()+999)/1000:0;d["errors"]=httpErrors;d["drops"]=wifiDrops;d["http"]=lastHttp;
   d["uptime"]=millis()/1000;d["lastOK"]=lastOK?(millis()-lastOK)/1000:0;d["clients"]=WiFi.softAPgetStationNum();
   String body;serializeJson(d,body);server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",body);
 }
@@ -152,11 +134,11 @@ void manual(){
   respond(202,"Orden manual recibida; comprueba el estado.");
 }
 void cycle(){
-  int a,b,c,d,n,t,g;
-  if(!numberArg("min",1,99,a)||!numberArg("max",2,100,b)||a>=b||!numberArg("down",1,3600,c)||!numberArg("up",1,3600,d)||!numberArg("neutralLevel",1,100,n)||!numberArg("neutralSec",0,3600,t)||!numberArg("curve",5,40,g)||(t>0 && n>b)){respond(400,"Comprueba limites y duraciones. Neutro no puede superar el maximo.");return;}
+  int a,b,c,d,n,t;
+  if(!numberArg("min",1,99,a)||!numberArg("max",2,100,b)||a>=b||!numberArg("down",1,3600,c)||!numberArg("up",1,3600,d)||!numberArg("neutralLevel",1,100,n)||!numberArg("neutralSec",0,3600,t)||(t>0 && n>b)){respond(400,"Comprueba limites y duraciones. Neutro no puede superar el maximo.");return;}
   if(!online){respond(409,"Empareja el Shelly primero.");return;}
-  lo=a;hi=b;downSec=c;upSec=d;neutralLevel=n;neutralSec=t;curve=g;
-  prefs.putInt("lo",lo);prefs.putInt("hi",hi);prefs.putInt("down",downSec);prefs.putInt("up",upSec);prefs.putInt("neutralLevel",neutralLevel);prefs.putInt("neutralSec",neutralSec);prefs.putInt("curve",curve);
+  lo=a;hi=b;downSec=c;upSec=d;neutralLevel=n;neutralSec=t;
+  prefs.putInt("lo",lo);prefs.putInt("hi",hi);prefs.putInt("down",downSec);prefs.putInt("up",upSec);prefs.putInt("neutralLevel",neutralLevel);prefs.putInt("neutralSec",neutralSec);
   pending=false;setAuto(true);respond(202,"Ciclo guardado e iniciado.");
 }
 void setup(){
@@ -166,7 +148,6 @@ void setup(){
   neutralLevel=prefs.getInt("neutralLevel",lo);neutralSec=prefs.getInt("neutralSec",0);
   if(neutralLevel<1||neutralLevel>hi)neutralLevel=lo;
   if(neutralSec<0||neutralSec>3600)neutralSec=0;
-  curve=prefs.getInt("curve",20);if(curve<5||curve>40)curve=20;
   autoMode=prefs.getBool("auto",false);
   WiFi.persistent(false);WiFi.mode(WIFI_AP);WiFi.setSleep(false);
   apPassword=PESEBRE_WIFI_PASSWORD;
@@ -215,7 +196,8 @@ void loop(){
     uint32_t total=(uint32_t)(phase==0?downSec:upSec)*1000;
     uint32_t count=phaseSteps();
     uint32_t prev=rampTime(total,step,count), next=rampTime(total,step+1,count);
-    int target=rampTarget(step+1,count);
+    int amount=(rampSpan()*(step+1)+count/2)/count;
+    int target=phase==0?hi-amount:upStart()+amount;
     uint32_t duration=next-prev;
     // Let each native fade run its full nominal interval; no intentional overlap.
     if(command(target,duration,true)){due=started+duration;if(++step==(int)count){step=0;phase=phase==0?(neutralSec>0?2:1):0;}}
