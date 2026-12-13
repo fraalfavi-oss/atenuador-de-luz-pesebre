@@ -1,4 +1,4 @@
-# Atenuador de luz pesebre — V3.4
+# Atenuador de luz pesebre — V3.6
 ESP32-S3 + Shelly Dimmer 2. Plataforma existente esp32s3.
 ## Carga
 En la raiz del proyecto, terminal PowerShell:
@@ -13,7 +13,7 @@ py -m platformio device monitor -p COM7 -b 115200
 3. Conecta el movil a PESEBRE y abre http://192.168.4.1. El firmware localiza el Shelly conocido (MAC de la unidad CC7B5C520F34) mediante la lista de clientes y sus IP DHCP, y verifica /shelly. Si cambia la unidad se debe actualizar el identificador en el codigo.
 4. Deten el ciclo y pulsa Guardar Shelly sin temporizadores si corresponde. Desactiva modo nocturno. Inicia y guarda el ciclo 100-1% en 60 s y vuelta en 40 s. Valida el minimo real de las lamparas. La fase neutra se configura con intensidad (1% al maximo seleccionado) y tiempo (0 a 3600 s): tras bajar al minimo, se ajusta al neutro en 1 s si difiere, se mantiene y sube desde esa intensidad hasta el maximo. Con 0 s conserva el ciclo anterior; al recuperar conexion durante el neutro se reinicia su espera. Los ajustes se guardan en NVS.
 5. La clave queda en el firmware y el ciclo sobrevive al reinicio sin borrado de NVS. El ciclo automatico se recupera tras una perdida de comunicacion si estaba activado. El control manual o Detener desactiva el ciclo. No requiere Internet, router ni GPIO entre equipos. No conectes el ESP32 a 230 V.
-## V3.4 — Rampas suaves
-Bajada y subida usan segmentos lineales de hasta 5000 ms, con interpolacion interna del Shelly y sin solape intencional de comandos. Por ejemplo, 60 s requieren 12 ordenes, 40 s requieren 8. Se conservan el neutro, las configuraciones guardadas y todo el codigo Wi-Fi. El brillo de la API tiene resolucion entera; la suavidad optica depende del firmware y las lamparas. Los tiempos son nominales.
+## V3.6 — Rampas suaves
+Bajada y subida usan una rampa lineal de alta resolucion: cada punto porcentual disponible cuando la duracion lo permite, con un intervalo nominal minimo de 100 ms y maximo de 5000 ms. Se omiten objetivos repetidos cuando el Shelly confirma el mismo nivel. Para 100 a 1% en 60 s se usan 99 objetivos (aprox. 606 ms entre ordenes), y para 1 a 100% en 40 s se usan 99 objetivos (aprox. 404 ms). Sin solape intencional ni curva visual. Se conservan el neutro, los parametros guardados y todo el codigo Wi-Fi. La API solo documenta niveles enteros 1 a 100; no se garantiza suavidad optica perfecta. La latencia HTTP y la respuesta de las lamparas afectan los tiempos y la suavidad. Si el neutro coincide con el maximo, la subida mantiene ese nivel.
 ## Limitaciones
-La red privada protege el acceso Wi-Fi pero los clientes admitidos pueden controlar el dispositivo por HTTP. La recuperacion depende de que el Shelly vuelva a asociarse como cliente. No se garantiza ausencia de caidas, ni apagado si falla la comunicacion. Los tiempos de las rampas son nominales. V3.4 pendiente de compilacion y pruebas fisicas de WPA2, DHCP, reconexion y reinicio.
+La red privada protege el acceso Wi-Fi pero los clientes admitidos pueden controlar el dispositivo por HTTP. La recuperacion depende de que el Shelly vuelva a asociarse como cliente. No se garantiza ausencia de caidas, ni apagado si falla la comunicacion. Los tiempos de las rampas son nominales. V3.6 pendiente de compilacion y pruebas fisicas de WPA2, DHCP, reconexion y reinicio.

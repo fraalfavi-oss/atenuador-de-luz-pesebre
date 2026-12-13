@@ -26,9 +26,11 @@ int probeFailures=0;
 uint32_t httpErrors=0, wifiDrops=0, lastOK=0;
 int lastHttp=0;
 bool wasConnected=false;
-// Use the Shelly's own fade engine instead of issuing one command per percent.
-// Equally timed segments retain the requested nominal ramp duration.
+// High-resolution linear ramps: use every available integer brightness level
+// when the requested duration permits it. Avoid flooding or restarting an
+// unchanged target; let the Shelly interpolate each interval internally.
 constexpr uint32_t MAX_NATIVE_FADE_MS=5000;
+constexpr uint32_t MIN_UPDATE_MS=100;
 uint32_t rampTime(uint32_t total,uint32_t index,uint32_t count){
   return (uint64_t)total*index/count;
 }
@@ -38,7 +40,9 @@ int upStart(){return neutralSec>0?neutralLevel:lo;}
 int rampSpan(){return phase==0?hi-lo:hi-upStart();}
 uint32_t phaseSteps(){
   uint32_t total=(uint32_t)(phase==0?downSec:upSec)*1000;
-  return (total+MAX_NATIVE_FADE_MS-1)/MAX_NATIVE_FADE_MS;
+  uint32_t minimum=(total+MAX_NATIVE_FADE_MS-1)/MAX_NATIVE_FADE_MS;
+  uint32_t maximum=max((uint32_t)1,total/MIN_UPDATE_MS);
+  return max(minimum,min((uint32_t)rampSpan(),maximum));
 }
 bool reached(uint32_t t){return (int32_t)(millis()-t)>=0;}
 void resetCycle(){phase=-1;step=0;due=millis();}
@@ -199,8 +203,14 @@ void loop(){
     int amount=(rampSpan()*(step+1)+count/2)/count;
     int target=phase==0?hi-amount:upStart()+amount;
     uint32_t duration=next-prev;
-    // Let each native fade run its full nominal interval; no intentional overlap.
-    if(command(target,duration,true)){due=started+duration;if(++step==(int)count){step=0;phase=phase==0?(neutralSec>0?2:1):0;}}
+    int previousAmount=(rampSpan()*step+count/2)/count;
+    int previousTarget=phase==0?hi-previousAmount:upStart()+previousAmount;
+    // Do not restart a fade with identical targets (long ramps / narrow range).
+    bool unchanged=target==previousTarget && lightOn && brightness==target;
+    if(unchanged || command(target,duration,true)){
+      due=started+duration;
+      if(++step==(int)count){step=0;phase=phase==0?(neutralSec>0?2:1):0;}
+    }
     return;
   }
   if((!autoMode||phase==3)&&reached(nextProbe)){if(!requestShelly(""))failed();else nextProbe=millis()+2000;}
