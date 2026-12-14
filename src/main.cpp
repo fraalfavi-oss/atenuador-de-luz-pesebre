@@ -87,17 +87,25 @@ void resumeCycle(){
   if(!autoMode)return;
   if(phase==2 || phase==3){phase=2;step=0;due=millis();return;}
   int bottom=phase==0?lo:upStart();
-  if(phase<0 || !lightOn || brightness<bottom || brightness>hi){resetCycle();return;}
+  // Shelly retains a positive brightness setting even when its output is OFF.
+  int actual=lightOn?brightness:0;
+  if(phase<0 || actual<bottom || actual>hi){resetCycle();return;}
   uint32_t count=phaseSteps();
   int span=rampSpan();
-  int offset=phase==0?hi-brightness:brightness-bottom;
+  int offset=phase==0?hi-actual:actual-bottom;
   step=span>0?(offset*count+span/2)/span:0;
   if(step>=(int)count){step=0;phase=phase==0?(neutralSec>0?2:1):0;}
   due=millis();
 }
 bool command(int target,uint32_t ms,bool on){
-  String q=String("?brightness=")+target+"&transition="+ms;
-  if(!on)q+="&turn=off";else if(!lightOn)q+="&turn=on";
+  String q;
+  if(target==0){
+    // Zero is a logical OFF, not a valid Gen1 brightness parameter.
+    q=String("?turn=off&transition=")+ms;
+  }else{
+    q=String("?brightness=")+target+"&transition="+ms;
+    if(!on)q+="&turn=off";else if(!lightOn)q+="&turn=on";
+  }
   bool ok=requestShelly(q);
   if(ok){nextProbe=millis()+2000;probeFailures=0;static uint32_t lastLog=0;if(millis()-lastLog>=2000||target==lo||target==hi){lastLog=millis();Serial.printf("Objetivo %d%%, %lu ms, HTTP OK\n",target,(unsigned long)ms);}}
   else failed();
@@ -139,7 +147,7 @@ void manual(){
 }
 void cycle(){
   int a,b,c,d,n,t;
-  if(!numberArg("min",1,99,a)||!numberArg("max",2,100,b)||a>=b||!numberArg("down",1,3600,c)||!numberArg("up",1,3600,d)||!numberArg("neutralLevel",1,100,n)||!numberArg("neutralSec",0,3600,t)||(t>0 && n>b)){respond(400,"Comprueba limites y duraciones. Neutro no puede superar el maximo.");return;}
+  if(!numberArg("min",0,99,a)||!numberArg("max",2,100,b)||a>=b||!numberArg("down",1,3600,c)||!numberArg("up",1,3600,d)||!numberArg("neutralLevel",0,100,n)||!numberArg("neutralSec",0,3600,t)||(t>0 && n>b)){respond(400,"Comprueba limites y duraciones. Neutro no puede superar el maximo.");return;}
   if(!online){respond(409,"Empareja el Shelly primero.");return;}
   lo=a;hi=b;downSec=c;upSec=d;neutralLevel=n;neutralSec=t;
   prefs.putInt("lo",lo);prefs.putInt("hi",hi);prefs.putInt("down",downSec);prefs.putInt("up",upSec);prefs.putInt("neutralLevel",neutralLevel);prefs.putInt("neutralSec",neutralSec);
@@ -148,9 +156,9 @@ void cycle(){
 void setup(){
   Serial.begin(115200);prefs.begin("pesebre",false);
   lo=prefs.getInt("lo",1);hi=prefs.getInt("hi",100);downSec=prefs.getInt("down",60);upSec=prefs.getInt("up",40);
-  if(lo<1||hi>100||lo>=hi||downSec<1||downSec>3600||upSec<1||upSec>3600){lo=1;hi=100;downSec=60;upSec=40;}
+  if(lo<0||hi>100||lo>=hi||downSec<1||downSec>3600||upSec<1||upSec>3600){lo=1;hi=100;downSec=60;upSec=40;}
   neutralLevel=prefs.getInt("neutralLevel",lo);neutralSec=prefs.getInt("neutralSec",0);
-  if(neutralLevel<1||neutralLevel>hi)neutralLevel=lo;
+  if(neutralLevel<0||neutralLevel>hi)neutralLevel=lo;
   if(neutralSec<0||neutralSec>3600)neutralSec=0;
   autoMode=prefs.getBool("auto",false);
   WiFi.persistent(false);WiFi.mode(WIFI_AP);WiFi.setSleep(false);
@@ -189,7 +197,7 @@ void loop(){
     uint32_t started=millis();
     if(phase<0){if(command(hi,1000,true)){phase=0;step=0;due=started+1000;}return;}
     if(phase==2){
-      uint32_t settle=(lightOn && brightness==neutralLevel)?0:1000;
+      uint32_t settle=((neutralLevel==0 && !lightOn)||(lightOn && brightness==neutralLevel))?0:1000;
       if(settle==0 || command(neutralLevel,settle,true)){
         phase=3;step=0;due=millis()+settle+(uint32_t)neutralSec*1000;
         nextProbe=millis()+2000;
@@ -206,7 +214,7 @@ void loop(){
     int previousAmount=(rampSpan()*step+count/2)/count;
     int previousTarget=phase==0?hi-previousAmount:upStart()+previousAmount;
     // Do not restart a fade with identical targets (long ramps / narrow range).
-    bool unchanged=target==previousTarget && lightOn && brightness==target;
+    bool unchanged=target==previousTarget && (target==0?!lightOn:(lightOn && brightness==target));
     if(unchanged || command(target,duration,true)){
       due=started+duration;
       if(++step==(int)count){step=0;phase=phase==0?(neutralSec>0?2:1):0;}
